@@ -1,0 +1,136 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id                String   @id @default(cuid())
+  ticker            String   @unique
+  name              String
+  sector            String?
+  industry          String?
+  marketCap         Float?
+  qualityScore      Float?
+  qualityClass      String?  // "strong", "strong_overvalued", "deteriorating", "weak"
+  revenueGrowth     Float?
+  earningsGrowth    Float?
+  profitMargin      Float?
+  operatingCashFlow Float?
+  debtToEquity      Float?
+  roe               Float?
+  peRatio           Float?
+  lastUpdated       DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  prices            Price[]
+  fundamentals      FundamentalSnapshot[]
+  recommendations   Recommendation[]
+  paperTrades       PaperTrade[]
+}
+
+model FundamentalSnapshot {
+  id              String   @id @default(cuid())
+  companyId       String
+  company         Company  @relation(fields: [companyId], references: [id])
+  period          String   // e.g. "2024-FY", "2024-Q3"
+  revenue         Float?
+  netIncome       Float?
+  operatingIncome Float?
+  cashFlow        Float?
+  totalAssets     Float?
+  totalDebt       Float?
+  equity          Float?
+  sharesOutstanding Float?
+  source          String   @default("SEC_EDGAR")
+  asOfDate        DateTime
+  createdAt       DateTime @default(now())
+
+  @@index([companyId, period])
+}
+
+model Price {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id])
+  date      DateTime
+  open      Float
+  high      Float
+  low       Float
+  close     Float
+  volume    Float
+  source    String   @default("finnhub")
+  createdAt DateTime @default(now())
+
+  @@unique([companyId, date])
+  @@index([companyId, date])
+}
+
+model Recommendation {
+  id                String   @id @default(cuid())
+  companyId         String
+  company           Company  @relation(fields: [companyId], references: [id])
+  createdAt         DateTime @default(now())
+  signal            String   // BUY, WATCH, AVOID
+  entryPrice        Float?
+  entryRangeLow     Float?
+  entryRangeHigh    Float?
+  targetPrice       Float?
+  stopLoss          Float?
+  expectedHoldDays  Int?
+  riskRewardRatio   Float?
+  confidenceScore   Float?
+  fundamentalScore  Float?
+  technicalScore    Float?
+  reasoning         String   @db.Text
+  technicalNotes    String?  @db.Text
+  fundamentalNotes  String?  @db.Text
+  invalidationFactors String? @db.Text
+  status            String   @default("active") // active, hit_target, hit_stop, expired, cancelled
+  priceAtSignal     Float?
+  immutable         Boolean  @default(true)
+
+  paperTrades       PaperTrade[]
+
+  @@index([companyId, createdAt])
+  @@index([signal, status])
+}
+
+model PaperTrade {
+  id                  String   @id @default(cuid())
+  recommendationId    String
+  recommendation      Recommendation @relation(fields: [recommendationId], references: [id])
+  companyId           String
+  company             Company  @relation(fields: [companyId], references: [id])
+  hypotheticalAmount  Float    @default(5000)
+  shares              Float?
+  entryPrice          Float
+  entryDate           DateTime
+  exitPrice           Float?
+  exitDate            DateTime?
+  exitReason          String?  // target, stop, manual, expired
+  pnl                 Float?
+  pnlPercent          Float?
+  maxFavorable        Float?
+  maxAdverse          Float?
+  status              String   @default("open") // open, closed
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([status])
+  @@index([companyId])
+}
+
+model AlertLog {
+  id        String   @id @default(cuid())
+  type      String
+  ticker    String?
+  subject   String
+  body      String   @db.Text
+  sentAt    DateTime @default(now())
+  success   Boolean  @default(true)
+}
