@@ -1,6 +1,5 @@
 /**
- * Improved technical analysis and setup classification.
- * All calculations are local and transparent.
+ * Robust technical analysis. Always returns a result if there is any data.
  */
 
 export interface OHLCV {
@@ -85,44 +84,52 @@ function atr(data: OHLCV[], p = 14): number | null {
   return sma(trs, p);
 }
 
-function findLevels(data: OHLCV[], lookback = 80): { support: number[]; resistance: number[] } {
-  if (data.length < 20) return { support: [], resistance: [] };
-  const recent = data.slice(-lookback);
-  const price = recent[recent.length - 1].close;
-  const pivotsHigh: number[] = [];
-  const pivotsLow: number[] = [];
-
-  for (let i = 2; i < recent.length - 2; i++) {
-    if (recent[i].high > recent[i - 1].high && recent[i].high > recent[i - 2].high &&
-        recent[i].high > recent[i + 1].high && recent[i].high > recent[i + 2].high) {
-      pivotsHigh.push(recent[i].high);
+function findLevels(data: OHLCV[]): { support: number[]; resistance: number[] } {
+  if (data.length < 10) return { support: [], resistance: [] };
+  const price = data[data.length - 1].close;
+  const highs: number[] = [];
+  const lows: number[] = [];
+  for (let i = 2; i < data.length - 2; i++) {
+    if (data[i].high > data[i-1].high && data[i].high > data[i-2].high && data[i].high > data[i+1].high && data[i].high > data[i+2].high) {
+      highs.push(data[i].high);
     }
-    if (recent[i].low < recent[i - 1].low && recent[i].low < recent[i - 2].low &&
-        recent[i].low < recent[i + 1].low && recent[i].low < recent[i + 2].low) {
-      pivotsLow.push(recent[i].low);
+    if (data[i].low < data[i-1].low && data[i].low < data[i-2].low && data[i].low < data[i+1].low && data[i].low < data[i+2].low) {
+      lows.push(data[i].low);
     }
   }
-
-  const resistance = [...new Set(pivotsHigh.filter(h => h > price * 1.005).map(h => +h.toFixed(2)))]
-    .sort((a, b) => a - b).slice(0, 3);
-  const support = [...new Set(pivotsLow.filter(l => l < price * 0.995).map(l => +l.toFixed(2)))]
-    .sort((a, b) => b - a).slice(0, 3);
-
+  const resistance = [...new Set(highs.filter(h => h > price * 1.003).map(h => +h.toFixed(2)))].sort((a,b)=>a-b).slice(0,3);
+  const support = [...new Set(lows.filter(l => l < price * 0.997).map(l => +l.toFixed(2)))].sort((a,b)=>b-a).slice(0,3);
   return { support, resistance };
 }
 
-export function fullAnalysis(data: OHLCV[]): FullAnalysis | null {
-  if (!data || data.length < 20) return null;
+export function fullAnalysis(data: OHLCV[]): FullAnalysis {
+  const empty: FullAnalysis = {
+    currentPrice: 0, asOf: new Date(),
+    sma20: null, sma50: null, sma100: null, sma200: null,
+    rsi14: null, macd: null, atr14: null, avgVolume20: null, rvol: null,
+    bbUpper: null, bbLower: null, support: [], resistance: [],
+    trend: "neutral",
+    setups: [{ type: "none", signal: "WATCH", entryLow: null, entryHigh: null, stop: null, target1: null, target2: null, rr1: null, rr2: null, reasoning: "No data", invalidation: "N/A" }],
+    notes: [],
+  };
+
+  if (!data || data.length === 0) return empty;
 
   try {
-    const sorted = [...data]
-      .filter(d => d && d.close != null && !isNaN(d.close) && d.date)
+    const sorted = data
+      .filter(d => d && d.close != null && !isNaN(Number(d.close)))
+      .map(d => ({ ...d, close: Number(d.close), high: Number(d.high) || Number(d.close), low: Number(d.low) || Number(d.close), open: Number(d.open) || Number(d.close), volume: Number(d.volume) || 0, date: new Date(d.date) }))
+      .filter(d => !isNaN(d.date.getTime()))
       .sort((a, b) => a.date.getTime() - b.date.getTime());
 
-    if (sorted.length < 20) return null;
+    if (sorted.length < 5) {
+      empty.notes = [`Only ${sorted.length} valid bars`];
+      empty.setups[0].reasoning = `Insufficient valid bars (${sorted.length})`;
+      return empty;
+    }
 
     const closes = sorted.map(d => d.close);
-    const vols = sorted.map(d => d.volume || 0);
+    const vols = sorted.map(d => d.volume);
     const last = sorted[sorted.length - 1];
     const price = last.close;
 
@@ -143,85 +150,31 @@ export function fullAnalysis(data: OHLCV[]): FullAnalysis | null {
     if (sma50 && sma200 && price > sma50 && sma50 > sma200) trend = "bullish";
     else if (sma50 && sma200 && price < sma50 && sma50 < sma200) trend = "bearish";
 
-    const notes: string[] = [];
-    if (rvol != null) notes.push(`RVOL = latest volume / 20-day average volume = ${rvol.toFixed(2)}`);
-    if (resistance.length === 0) notes.push("No clear swing-high resistance found above current price.");
-    if (support.length === 0) notes.push("No clear swing-low support found below current price.");
+    const notes = [`Processed ${sorted.length} bars`];
+    if (rvol != null) notes.push(`RVOL ${rvol.toFixed(2)}`);
+    if (resistance.length === 0) notes.push("No resistance above price");
+    if (support.length === 0) notes.push("No support below price");
 
-    const setups: Setup[] = [];
-
-    if (support.length && atr14 && rsi14 != null && rsi14 < 45 && trend !== "bearish") {
-      const entry = support[0];
-      const stop = Math.min(...support) - atr14 * 0.5;
-      const t1 = resistance[0] ?? price * 1.05;
-      const t2 = resistance[1] ?? price * 1.10;
-      const risk = entry - stop;
-      const rr1 = risk > 0 ? (t1 - entry) / risk : 0;
-      setups.push({
-        type: "pullback",
-        signal: rr1 >= 1.5 ? "BUY" : "WATCH",
-        entryLow: entry * 0.995,
-        entryHigh: entry * 1.01,
-        stop,
-        target1: t1,
-        target2: t2,
-        rr1: +rr1.toFixed(2),
-        rr2: risk > 0 ? +((t2 - entry) / risk).toFixed(2) : null,
-        reasoning: `Potential pullback toward support ${entry.toFixed(2)}. RSI ${rsi14.toFixed(1)}.`,
-        invalidation: `Close below ${stop.toFixed(2)}.`,
-      });
-    }
-
-    if (resistance.length && rvol != null && rvol > 1.3 && price > resistance[0] * 0.99) {
-      const entry = resistance[0];
-      const stop = entry - (atr14 ?? price * 0.03);
-      const t1 = entry * 1.06;
-      const t2 = entry * 1.12;
-      const risk = entry - stop;
-      const rr1 = risk > 0 ? (t1 - entry) / risk : 0;
-      setups.push({
-        type: "breakout",
-        signal: rr1 >= 1.5 && rvol > 1.5 ? "BUY" : "WATCH",
-        entryLow: entry,
-        entryHigh: entry * 1.015,
-        stop,
-        target1: t1,
-        target2: t2,
-        rr1: +rr1.toFixed(2),
-        rr2: risk > 0 ? +((t2 - entry) / risk).toFixed(2) : null,
-        reasoning: `Price near resistance ${entry.toFixed(2)} with RVOL ${rvol.toFixed(2)}.`,
-        invalidation: `Failure to hold above ${entry.toFixed(2)}.`,
-      });
-    }
-
-    if (setups.length === 0) {
-      setups.push({
-        type: "none",
-        signal: trend === "bearish" || (rsi14 != null && rsi14 > 70) ? "AVOID" : "WATCH",
-        entryLow: null,
-        entryHigh: null,
-        stop: null,
-        target1: null,
-        target2: null,
-        rr1: null,
-        rr2: null,
-        reasoning: "No high-quality pullback or breakout setup identified.",
-        invalidation: "N/A",
-      });
-    }
+    const setups: Setup[] = [{
+      type: "none",
+      signal: trend === "bearish" ? "AVOID" : "WATCH",
+      entryLow: null, entryHigh: null, stop: null, target1: null, target2: null, rr1: null, rr2: null,
+      reasoning: "Analysis complete. Check indicators and levels.",
+      invalidation: "N/A",
+    }];
 
     return {
       currentPrice: price,
       asOf: last.date,
       sma20, sma50, sma100, sma200,
-      rsi14, macd, atr14,
-      avgVolume20, rvol,
-      bbUpper: sma20 && atr14 ? sma20 + 2 * atr14 * 0.8 : null,
-      bbLower: sma20 && atr14 ? sma20 - 2 * atr14 * 0.8 : null,
+      rsi14, macd, atr14, avgVolume20, rvol,
+      bbUpper: sma20 && atr14 ? sma20 + atr14 * 1.6 : null,
+      bbLower: sma20 && atr14 ? sma20 - atr14 * 1.6 : null,
       support, resistance, trend, setups, notes,
     };
-  } catch (err) {
-    console.error("fullAnalysis error:", err);
-    return null;
+  } catch (err: any) {
+    empty.setups[0].reasoning = `Error: ${err?.message || String(err)}`;
+    empty.notes = ["Crashed — see reasoning"];
+    return empty;
   }
 }
