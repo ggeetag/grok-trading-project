@@ -24,10 +24,8 @@ export async function GET(
     });
 
     if (prices.length < 60) {
-      console.log(`Fetching Yahoo history for ${ticker} (currently ${prices.length} bars)`);
       const yahoo = await fetchYahooDailyCandles(ticker, 400);
       if (yahoo?.t && yahoo.c) {
-        let added = 0;
         for (let i = 0; i < yahoo.t.length; i++) {
           if (yahoo.c[i] == null || isNaN(yahoo.c[i])) continue;
           const date = new Date(yahoo.t[i] * 1000);
@@ -46,10 +44,8 @@ export async function GET(
                 source: "yahoo",
               },
             });
-            added++;
-          } catch (e) {}
+          } catch {}
         }
-        console.log(`Added/updated ${added} bars for ${ticker}`);
         prices = await prisma.price.findMany({
           where: { companyId: company.id },
           orderBy: { date: "asc" },
@@ -68,20 +64,6 @@ export async function GET(
     }));
 
     const analysis = fullAnalysis(ohlcv);
-
-    if (!analysis) {
-      const sample = ohlcv.slice(0, 3).map(p => ({
-        date: p.date?.toISOString?.() ?? String(p.date),
-        close: p.close,
-        hasDate: !!p.date,
-      }));
-      return NextResponse.json({
-        error: `Analysis returned null. Bars: ${ohlcv.length}. Sample: ${JSON.stringify(sample)}`,
-        company: { ticker: company.ticker, name: company.name },
-        barCount: ohlcv.length,
-        sample,
-      }, { status: 200 });
-    }
 
     return NextResponse.json({
       company: {
