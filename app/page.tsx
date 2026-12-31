@@ -10,6 +10,11 @@ interface Company {
   qualityClass: string | null;
   marketCap: number | null;
   lastUpdated: string;
+  currentPrice: number | null;
+  signal: "BUY" | "WATCH" | "AVOID";
+  reasoning: string;
+  targetPrice: number | null;
+  stopLoss: number | null;
 }
 
 export default function HomePage() {
@@ -89,7 +94,8 @@ export default function HomePage() {
                   <th className="px-4 py-2">Name</th>
                   <th className="px-4 py-2">Quality</th>
                   <th className="px-4 py-2">Class</th>
-                  <th className="px-4 py-2">Sector</th>
+                  <th className="px-4 py-2">Signal</th>
+                  <th className="px-4 py-2">Reason</th>
                 </tr>
               </thead>
               <tbody>
@@ -108,7 +114,16 @@ export default function HomePage() {
                         {c.qualityClass ?? "—"}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-slate-500">{c.sector ?? "—"}</td>
+                    <td className="px-4 py-2">
+                      <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                        c.signal === "BUY" ? "bg-green-600 text-white" :
+                        c.signal === "WATCH" ? "bg-yellow-500 text-white" :
+                        "bg-red-500 text-white"
+                      }`}>
+                        {c.signal}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-slate-600 text-xs max-w-xs">{c.reasoning}</td>
                   </tr>
                 ))}
               </tbody>
