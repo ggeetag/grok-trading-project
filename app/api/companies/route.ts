@@ -1,16 +1,10 @@
 import { NextResponse } from "next/server";
 import { PrismaClient } from "@prisma/client";
-import { generateRecommendation } from "@/lib/recommendations";
+import { fullAnalysis } from "@/lib/analysis";
 import { fetchYahooDailyCandles } from "@/lib/yahoo";
-import { computeTechnicals } from "@/lib/indicators";
 
 const prisma = new PrismaClient();
 
-/**
- * GET /api/companies
- * Returns screened companies with a live recommendation.
- * Fetches fresh Yahoo prices on the fly if the database does not have enough history.
- */
 export async function GET() {
   try {
     const companies = await prisma.company.findMany({
@@ -20,59 +14,53 @@ export async function GET() {
     const results = [];
 
     for (const c of companies) {
-      let closes: number[] = [];
-      let latestPrice: number | null = null;
-
-      // Try stored prices first
-      const stored = await prisma.price.findMany({
+      let prices = await prisma.price.findMany({
         where: { companyId: c.id },
-        orderBy: { date: "desc" },
-        take: 200,
+        orderBy: { date: "asc" },
+        take: 400,
       });
-      if (stored.length >= 20) {
-        closes = stored.map((p) => p.close).reverse();
-        latestPrice = closes[closes.length - 1];
-      } else {
-        // Fallback: fetch fresh Yahoo data
-        const yahoo = await fetchYahooDailyCandles(c.ticker, 200);
-        if (yahoo?.c?.length) {
-          closes = yahoo.c.filter((v): v is number => v != null);
-          latestPrice = closes.length ? closes[closes.length - 1] : null;
+
+      if (prices.length < 40) {
+        const yahoo = await fetchYahooDailyCandles(c.ticker, 250);
+        if (yahoo?.t && yahoo.c) {
+          for (let i = 0; i < yahoo.t.length; i++) {
+            if (yahoo.c[i] == null) continue;
+            const date = new Date(yahoo.t[i] * 1000);
+            try {
+              await prisma.price.upsert({
+                where: { companyId_date: { companyId: c.id, date } },
+                update: {},
+                create: {
+                  companyId: c.id,
+                  date,
+                  open: yahoo.o[i] ?? yahoo.c[i],
+                  high: yahoo.h[i] ?? yahoo.c[i],
+                  low: yahoo.l[i] ?? yahoo.c[i],
+                  close: yahoo.c[i],
+                  volume: yahoo.v[i] ?? 0,
+                  source: "yahoo",
+                },
+              });
+            } catch {}
+          }
+          prices = await prisma.price.findMany({
+            where: { companyId: c.id },
+            orderBy: { date: "asc" },
+            take: 400,
+          });
         }
       }
 
-      let rsi14: number | null = null;
-      let aboveSma50 = false;
-      let aboveSma200 = false;
+      const ohlcv = prices.map(p => ({
+        date: p.date,
+        open: p.open,
+        high: p.high,
+        low: p.low,
+        close: p.close,
+        volume: p.volume,
+      }));
 
-      if (closes.length >= 15) {
-        let gains = 0, losses = 0;
-        for (let i = closes.length - 14; i < closes.length; i++) {
-          const ch = closes[i] - closes[i - 1];
-          if (ch > 0) gains += ch;
-          else losses -= ch;
-        }
-        const avgGain = gains / 14;
-        const avgLoss = losses / 14;
-        rsi14 = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-      }
-      if (closes.length >= 50 && latestPrice) {
-        const sma50 = closes.slice(-50).reduce((a, b) => a + b, 0) / 50;
-        aboveSma50 = latestPrice > sma50;
-      }
-      if (closes.length >= 200 && latestPrice) {
-        const sma200 = closes.slice(-200).reduce((a, b) => a + b, 0) / 200;
-        aboveSma200 = latestPrice > sma200;
-      }
-
-      const rec = generateRecommendation({
-        qualityClass: c.qualityClass,
-        qualityScore: c.qualityScore,
-        price: latestPrice,
-        rsi14,
-        aboveSma50,
-        aboveSma200,
-      });
+      const analysis = fullAnalysis(ohlcv);
 
       results.push({
         ticker: c.ticker,
@@ -80,14 +68,7 @@ export async function GET() {
         sector: c.sector,
         qualityScore: c.qualityScore,
         qualityClass: c.qualityClass,
-        marketCap: c.marketCap,
-        lastUpdated: c.lastUpdated,
-        currentPrice: latestPrice,
-        signal: rec.signal,
-        reasoning: rec.reasoning,
-        targetPrice: rec.targetPrice,
-        stopLoss: rec.stopLoss,
-        hasTechnicals: closes.length >= 20,
+        analysis,
       });
     }
 
