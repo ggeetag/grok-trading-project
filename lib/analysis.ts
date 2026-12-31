@@ -112,103 +112,111 @@ function findLevels(data: OHLCV[], lookback = 80): { support: number[]; resistan
 }
 
 export function fullAnalysis(data: OHLCV[]): FullAnalysis | null {
-  if (data.length < 30) return null;
-  const sorted = [...data].sort((a, b) => a.date.getTime() - b.date.getTime());
-  const closes = sorted.map(d => d.close);
-  const vols = sorted.map(d => d.volume);
-  const last = sorted[sorted.length - 1];
-  const price = last.close;
+  if (!data || data.length < 30) return null;
+  try {
+    const sorted = [...data].sort((a, b) => a.date.getTime() - b.date.getTime());
+    const closes = sorted.map(d => d.close).filter(v => v != null && !isNaN(v));
+    const vols = sorted.map(d => d.volume).filter(v => v != null && !isNaN(v));
+    if (closes.length < 30) return null;
 
-  const sma20 = sma(closes, 20);
-  const sma50 = sma(closes, 50);
-  const sma100 = sma(closes, 100);
-  const sma200 = sma(closes, 200);
-  const rsi14 = rsi(closes);
-  const ema12 = ema(closes, 12);
-  const ema26 = ema(closes, 26);
-  const macd = ema12 != null && ema26 != null ? ema12 - ema26 : null;
-  const atr14 = atr(sorted);
-  const avgVol20 = sma(vols, 20);
-  const rvol = avgVol20 ? last.volume / avgVol20 : null;
-  const { support, resistance } = findLevels(sorted);
+    const last = sorted[sorted.length - 1];
+    const price = last.close;
+    if (!price || isNaN(price)) return null;
 
-  let trend: FullAnalysis["trend"] = "neutral";
-  if (sma50 && sma200 && price > sma50 && sma50 > sma200) trend = "bullish";
-  else if (sma50 && sma200 && price < sma50 && sma50 < sma200) trend = "bearish";
+    const sma20 = sma(closes, 20);
+    const sma50 = sma(closes, 50);
+    const sma100 = sma(closes, 100);
+    const sma200 = sma(closes, 200);
+    const rsi14 = rsi(closes);
+    const ema12 = ema(closes, 12);
+    const ema26 = ema(closes, 26);
+    const macd = ema12 != null && ema26 != null ? ema12 - ema26 : null;
+    const atr14 = atr(sorted);
+    const avgVol20 = sma(vols, 20);
+    const rvol = avgVol20 ? last.volume / avgVol20 : null;
+    const { support, resistance } = findLevels(sorted);
 
-  const notes: string[] = [];
-  if (rvol != null) notes.push(`RVOL = latest volume / 20-day average volume = ${rvol.toFixed(2)}`);
-  if (resistance.length === 0) notes.push("No clear swing-high resistance found above current price in the lookback window.");
-  if (support.length === 0) notes.push("No clear swing-low support found below current price in the lookback window.");
+    let trend: FullAnalysis["trend"] = "neutral";
+    if (sma50 && sma200 && price > sma50 && sma50 > sma200) trend = "bullish";
+    else if (sma50 && sma200 && price < sma50 && sma50 < sma200) trend = "bearish";
 
-  const setups: Setup[] = [];
+    const notes: string[] = [];
+    if (rvol != null) notes.push(`RVOL = latest volume / 20-day average volume = ${rvol.toFixed(2)}`);
+    if (resistance.length === 0) notes.push("No clear swing-high resistance found above current price in the lookback window.");
+    if (support.length === 0) notes.push("No clear swing-low support found below current price in the lookback window.");
 
-  if (support.length && atr14 && rsi14 != null && rsi14 < 45 && trend !== "bearish") {
-    const entry = support[0];
-    const stop = Math.min(...support) - atr14 * 0.5;
-    const t1 = resistance[0] ?? price * 1.05;
-    const t2 = resistance[1] ?? price * 1.10;
-    const rr1 = (t1 - entry) / (entry - stop);
-    setups.push({
-      type: "pullback",
-      signal: rr1 >= 1.5 ? "BUY" : "WATCH",
-      entryLow: entry * 0.995,
-      entryHigh: entry * 1.01,
-      stop,
-      target1: t1,
-      target2: t2,
-      rr1: +rr1.toFixed(2),
-      rr2: +((t2 - entry) / (entry - stop)).toFixed(2),
-      reasoning: `Potential pullback toward support ${entry.toFixed(2)}. RSI ${rsi14.toFixed(1)}. Stop placed ~0.5 ATR below nearest support.`,
-      invalidation: `Close below ${stop.toFixed(2)} or failure to hold support.`,
-    });
+    const setups: Setup[] = [];
+
+    if (support.length && atr14 && rsi14 != null && rsi14 < 45 && trend !== "bearish") {
+      const entry = support[0];
+      const stop = Math.min(...support) - atr14 * 0.5;
+      const t1 = resistance[0] ?? price * 1.05;
+      const t2 = resistance[1] ?? price * 1.10;
+      const rr1 = (t1 - entry) / (entry - stop);
+      setups.push({
+        type: "pullback",
+        signal: rr1 >= 1.5 ? "BUY" : "WATCH",
+        entryLow: entry * 0.995,
+        entryHigh: entry * 1.01,
+        stop,
+        target1: t1,
+        target2: t2,
+        rr1: +rr1.toFixed(2),
+        rr2: +((t2 - entry) / (entry - stop)).toFixed(2),
+        reasoning: `Potential pullback toward support ${entry.toFixed(2)}. RSI ${rsi14.toFixed(1)}. Stop placed ~0.5 ATR below nearest support.`,
+        invalidation: `Close below ${stop.toFixed(2)} or failure to hold support.`,
+      });
+    }
+
+    if (resistance.length && rvol != null && rvol > 1.3 && price > (resistance[0] * 0.99)) {
+      const entry = resistance[0];
+      const stop = entry - (atr14 ?? price * 0.03);
+      const t1 = entry * 1.06;
+      const t2 = entry * 1.12;
+      const rr1 = (t1 - entry) / (entry - stop);
+      setups.push({
+        type: "breakout",
+        signal: rr1 >= 1.5 && rvol > 1.5 ? "BUY" : "WATCH",
+        entryLow: entry,
+        entryHigh: entry * 1.015,
+        stop,
+        target1: t1,
+        target2: t2,
+        rr1: +rr1.toFixed(2),
+        rr2: +((t2 - entry) / (entry - stop)).toFixed(2),
+        reasoning: `Price approaching/breaking resistance ${entry.toFixed(2)} with elevated volume (RVOL ${rvol.toFixed(2)}).`,
+        invalidation: `Failure to hold above ${entry.toFixed(2)} on volume.`,
+      });
+    }
+
+    if (setups.length === 0) {
+      setups.push({
+        type: "none",
+        signal: trend === "bearish" || (rsi14 != null && rsi14 > 70) ? "AVOID" : "WATCH",
+        entryLow: null,
+        entryHigh: null,
+        stop: null,
+        target1: null,
+        target2: null,
+        rr1: null,
+        rr2: null,
+        reasoning: "No high-quality pullback or breakout setup identified with current rules.",
+        invalidation: "N/A – no active setup.",
+      });
+    }
+
+    return {
+      currentPrice: price,
+      asOf: last.date,
+      sma20, sma50, sma100, sma200,
+      rsi14, macd, atr14,
+      avgVolume20, rvol,
+      bbUpper: sma20 && atr14 ? sma20 + 2 * (atr14 * 0.8) : null,
+      bbLower: sma20 && atr14 ? sma20 - 2 * (atr14 * 0.8) : null,
+      support, resistance, trend, setups, notes,
+    };
+  } catch (err) {
+    console.error("fullAnalysis error:", err);
+    return null;
   }
-
-  if (resistance.length && rvol != null && rvol > 1.3 && price > (resistance[0] * 0.99)) {
-    const entry = resistance[0];
-    const stop = entry - (atr14 ?? price * 0.03);
-    const t1 = entry * 1.06;
-    const t2 = entry * 1.12;
-    const rr1 = (t1 - entry) / (entry - stop);
-    setups.push({
-      type: "breakout",
-      signal: rr1 >= 1.5 && rvol > 1.5 ? "BUY" : "WATCH",
-      entryLow: entry,
-      entryHigh: entry * 1.015,
-      stop,
-      target1: t1,
-      target2: t2,
-      rr1: +rr1.toFixed(2),
-      rr2: +((t2 - entry) / (entry - stop)).toFixed(2),
-      reasoning: `Price approaching/breaking resistance ${entry.toFixed(2)} with elevated volume (RVOL ${rvol.toFixed(2)}).`,
-      invalidation: `Failure to hold above ${entry.toFixed(2)} on volume.`,
-    });
-  }
-
-  if (setups.length === 0) {
-    setups.push({
-      type: "none",
-      signal: trend === "bearish" || (rsi14 != null && rsi14 > 70) ? "AVOID" : "WATCH",
-      entryLow: null,
-      entryHigh: null,
-      stop: null,
-      target1: null,
-      target2: null,
-      rr1: null,
-      rr2: null,
-      reasoning: "No high-quality pullback or breakout setup identified with current rules.",
-      invalidation: "N/A – no active setup.",
-    });
-  }
-
-  return {
-    currentPrice: price,
-    asOf: last.date,
-    sma20, sma50, sma100, sma200,
-    rsi14, macd, atr14,
-    avgVolume20, rvol,
-    bbUpper: sma20 && atr14 ? sma20 + 2 * (atr14 * 0.8) : null,
-    bbLower: sma20 && atr14 ? sma20 - 2 * (atr14 * 0.8) : null,
-    support, resistance, trend, setups, notes,
-  };
 }

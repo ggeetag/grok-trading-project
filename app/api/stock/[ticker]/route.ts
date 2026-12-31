@@ -63,6 +63,13 @@ export async function GET(
 
     const analysis = fullAnalysis(ohlcv);
 
+    if (!analysis) {
+      return NextResponse.json({
+        error: "Not enough valid price history to compute analysis (need ~30+ clean daily bars).",
+        company: { ticker: company.ticker, name: company.name },
+      }, { status: 200 });
+    }
+
     return NextResponse.json({
       company: {
         ticker: company.ticker,
