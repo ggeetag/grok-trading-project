@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 interface Company {
   ticker: string;
@@ -62,7 +63,7 @@ export default function HomePage() {
       <section>
         <h2 className="text-2xl font-bold mb-1">Market Overview</h2>
         <p className="text-slate-600 text-sm">
-          Research and paper-trading system. No real trades are executed.
+          Research and paper-trading system. No real trades are executed. Click any ticker for full analysis.
         </p>
       </section>
 
@@ -101,7 +102,11 @@ export default function HomePage() {
               <tbody>
                 {companies.map((c) => (
                   <tr key={c.ticker} className="border-t">
-                    <td className="px-4 py-2 font-medium">{c.ticker}</td>
+                    <td className="px-4 py-2 font-medium">
+                      <Link href={`/stock/${c.ticker}`} className="text-blue-600 hover:underline">
+                        {c.ticker}
+                      </Link>
+                    </td>
                     <td className="px-4 py-2">{c.name}</td>
                     <td className="px-4 py-2">{c.qualityScore?.toFixed(0) ?? "—"}</td>
                     <td className="px-4 py-2">
