@@ -3,6 +3,7 @@ import { fetchEdgarCompanyFacts, extractKeyMetrics } from "./edgar";
 import { scoreFundamentals } from "./scoring";
 import { fetchQuote, fetchDailyCandles, fetchCompanyProfile } from "./finnhub";
 import { computeTechnicals } from "./indicators";
+import { fetchYahooDailyCandles } from "./yahoo";
 
 const prisma = new PrismaClient();
 
@@ -11,7 +12,7 @@ const prisma = new PrismaClient();
  * 1. Pull fundamentals from SEC EDGAR
  * 2. Score quality (with fallback if EDGAR fails)
  * 3. Pull profile + quote from Finnhub
- * 4. Attempt daily candles (optional – free tier often blocks)
+ * 4. Attempt daily candles (Finnhub first, Yahoo Finance fallback)
  * 5. Upsert Company + FundamentalSnapshot + Prices
  */
 export async function screenTicker(ticker: string) {
@@ -51,14 +52,26 @@ export async function screenTicker(ticker: string) {
   const profile = await fetchCompanyProfile(upper);
   const quote = await fetchQuote(upper);
 
-  // 3. Daily candles (optional on free Finnhub)
+  // 3. Daily candles – try Finnhub first, fall back to Yahoo Finance (free, no key)
   const to = Math.floor(Date.now() / 1000);
   const from = to - 200 * 24 * 60 * 60;
-  const candles = await fetchDailyCandles(upper, from, to);
+  let candles = await fetchDailyCandles(upper, from, to);
+
+  if (!candles || candles.s !== "ok" || !candles.c?.length) {
+    console.log(`Finnhub candles unavailable for ${upper}, trying Yahoo Finance...`);
+    const yahoo = await fetchYahooDailyCandles(upper, 200);
+    if (yahoo && yahoo.c?.length) {
+      candles = { s: "ok", ...yahoo };
+    }
+  }
 
   let technicals = null;
   if (candles && candles.s === "ok" && candles.c?.length) {
-    technicals = computeTechnicals(candles.c);
+    // Filter out nulls that Yahoo sometimes returns
+    const validCloses = candles.c.filter((v: number | null) => v != null);
+    if (validCloses.length >= 20) {
+      technicals = computeTechnicals(validCloses);
+    }
   }
 
   // 4. Persist
@@ -101,6 +114,7 @@ export async function screenTicker(ticker: string) {
 
   if (candles?.s === "ok" && candles.t) {
     for (let i = 0; i < candles.t.length; i++) {
+      if (candles.c[i] == null || candles.o[i] == null) continue; // skip bad bars
       const date = new Date(candles.t[i] * 1000);
       await prisma.price.upsert({
         where: { companyId_date: { companyId: company.id, date } },
@@ -112,8 +126,8 @@ export async function screenTicker(ticker: string) {
           high: candles.h[i],
           low: candles.l[i],
           close: candles.c[i],
-          volume: candles.v[i],
-          source: "finnhub",
+          volume: candles.v[i] ?? 0,
+          source: "yahoo",
         },
       });
     }
