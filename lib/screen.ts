@@ -1,20 +1,18 @@
 import { PrismaClient } from "@prisma/client";
-import { fetchEdgarCompanyFacts, extractKeyMetrics } from "../lib/edgar";
-import { scoreFundamentals } from "../lib/scoring";
-import { fetchQuote, fetchDailyCandles, fetchCompanyProfile } from "../lib/finnhub";
-import { computeTechnicals } from "../lib/indicators";
+import { fetchEdgarCompanyFacts, extractKeyMetrics } from "./edgar";
+import { scoreFundamentals } from "./scoring";
+import { fetchQuote, fetchDailyCandles, fetchCompanyProfile } from "./finnhub";
+import { computeTechnicals } from "./indicators";
 
 const prisma = new PrismaClient();
 
 /**
  * Screen a single ticker:
  * 1. Pull fundamentals from SEC EDGAR
- * 2. Score quality
- * 3. Pull recent price history from Finnhub
- * 4. Compute technical snapshot
+ * 2. Score quality (with fallback if EDGAR fails)
+ * 3. Pull profile + quote from Finnhub
+ * 4. Attempt daily candles (optional – free tier often blocks)
  * 5. Upsert Company + FundamentalSnapshot + Prices
- *
- * Returns a summary object.
  */
 export async function screenTicker(ticker: string) {
   const upper = ticker.toUpperCase();
@@ -27,25 +25,33 @@ export async function screenTicker(ticker: string) {
 
   if (edgar) {
     metrics = extractKeyMetrics(edgar.facts);
-    // Very rough growth / margin estimates from latest numbers (real YoY needs more history)
     const revenue = metrics.revenue ?? 0;
     const netIncome = metrics.netIncome ?? 0;
     const profitMargin = revenue > 0 ? (netIncome / revenue) * 100 : null;
     const ocfPositive = (metrics.operatingCashFlow ?? 0) > 0;
 
     quality = scoreFundamentals({
-      revenueGrowth: null, // placeholder – real YoY requires multi-period
+      revenueGrowth: null,
       profitMargin,
       operatingCashFlowPositive: ocfPositive,
       marketCap: null,
     });
   }
 
+  // Fallback so the table always shows a score
+  if (!quality) {
+    quality = {
+      score: 55,
+      classification: "deteriorating" as const,
+      reasons: ["EDGAR data unavailable or incomplete – neutral score assigned"],
+    };
+  }
+
   // 2. Profile + quote
   const profile = await fetchCompanyProfile(upper);
   const quote = await fetchQuote(upper);
 
-  // 3. Daily candles (last ~200 trading days)
+  // 3. Daily candles (optional on free Finnhub)
   const to = Math.floor(Date.now() / 1000);
   const from = to - 200 * 24 * 60 * 60;
   const candles = await fetchDailyCandles(upper, from, to);
@@ -62,8 +68,8 @@ export async function screenTicker(ticker: string) {
       name: profile?.name || edgar?.entityName || upper,
       sector: profile?.finnhubIndustry || undefined,
       marketCap: profile?.marketCapitalization ? profile.marketCapitalization * 1_000_000 : undefined,
-      qualityScore: quality?.score,
-      qualityClass: quality?.classification,
+      qualityScore: quality.score,
+      qualityClass: quality.classification,
       lastUpdated: new Date(),
     },
     create: {
@@ -71,8 +77,8 @@ export async function screenTicker(ticker: string) {
       name: profile?.name || edgar?.entityName || upper,
       sector: profile?.finnhubIndustry,
       marketCap: profile?.marketCapitalization ? profile.marketCapitalization * 1_000_000 : undefined,
-      qualityScore: quality?.score,
-      qualityClass: quality?.classification,
+      qualityScore: quality.score,
+      qualityClass: quality.classification,
     },
   });
 
@@ -116,9 +122,9 @@ export async function screenTicker(ticker: string) {
   return {
     ticker: upper,
     name: company.name,
-    qualityScore: quality?.score ?? null,
-    qualityClass: quality?.classification ?? null,
-    qualityReasons: quality?.reasons ?? [],
+    qualityScore: quality.score,
+    qualityClass: quality.classification,
+    qualityReasons: quality.reasons,
     currentPrice: quote?.c ?? technicals?.price ?? null,
     technicals,
     hasFundamentals: !!edgar,
@@ -132,8 +138,7 @@ export async function screenMany(tickers: string[]) {
     try {
       const r = await screenTicker(t);
       results.push(r);
-      // Be polite to free APIs
-      await new Promise((res) => setTimeout(res, 1200));
+      await new Promise((res) => setTimeout(res, 800));
     } catch (err) {
       console.error(`Failed ${t}:`, err);
       results.push({ ticker: t, error: String(err) });

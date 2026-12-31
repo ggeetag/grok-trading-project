@@ -1,6 +1,7 @@
 import axios from "axios";
 
-const EDGAR_BASE = "https://data.sec.gov";
+const EDGAR_BASE = "https://www.sec.gov";
+const DATA_BASE = "https://data.sec.gov";
 const USER_AGENT = "GrokTradingResearch/1.0 (contact@example.com)";
 
 export interface EdgarCompanyFacts {
@@ -12,11 +13,11 @@ export interface EdgarCompanyFacts {
 
 /**
  * Fetch company facts from SEC EDGAR (free, no API key).
- * Rate limit: ~10 requests/second. Identify yourself in User-Agent.
+ * Uses the correct company_tickers.json location.
  */
 export async function fetchEdgarCompanyFacts(ticker: string): Promise<any | null> {
   try {
-    // First resolve CIK from ticker
+    // Correct endpoint for ticker → CIK mapping
     const tickersRes = await axios.get(
       `${EDGAR_BASE}/files/company_tickers.json`,
       { headers: { "User-Agent": USER_AGENT } }
@@ -36,7 +37,7 @@ export async function fetchEdgarCompanyFacts(ticker: string): Promise<any | null
     if (!cik) return null;
 
     const factsRes = await axios.get(
-      `${EDGAR_BASE}/api/xbrl/companyfacts/CIK${cik}.json`,
+      `${DATA_BASE}/api/xbrl/companyfacts/CIK${cik}.json`,
       { headers: { "User-Agent": USER_AGENT } }
     );
 
