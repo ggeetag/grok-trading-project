@@ -20,35 +20,46 @@ export async function GET(
     let prices = await prisma.price.findMany({
       where: { companyId: company.id },
       orderBy: { date: "asc" },
-      take: 400,
+      take: 500,
     });
 
-    if (prices.length < 40) {
-      const yahoo = await fetchYahooDailyCandles(ticker, 365);
-      if (yahoo?.t) {
+    // Always try to ensure we have enough history
+    if (prices.length < 60) {
+      console.log(`Fetching Yahoo history for ${ticker} (currently ${prices.length} bars)`);
+      const yahoo = await fetchYahooDailyCandles(ticker, 400);
+      if (yahoo?.t && yahoo.c) {
+        let added = 0;
         for (let i = 0; i < yahoo.t.length; i++) {
-          if (yahoo.c[i] == null) continue;
+          if (yahoo.c[i] == null || isNaN(yahoo.c[i])) continue;
           const date = new Date(yahoo.t[i] * 1000);
-          await prisma.price.upsert({
-            where: { companyId_date: { companyId: company.id, date } },
-            update: {},
-            create: {
-              companyId: company.id,
-              date,
-              open: yahoo.o[i] ?? yahoo.c[i],
-              high: yahoo.h[i] ?? yahoo.c[i],
-              low: yahoo.l[i] ?? yahoo.c[i],
-              close: yahoo.c[i],
-              volume: yahoo.v[i] ?? 0,
-              source: "yahoo",
-            },
-          });
+          try {
+            await prisma.price.upsert({
+              where: { companyId_date: { companyId: company.id, date } },
+              update: {},
+              create: {
+                companyId: company.id,
+                date,
+                open: yahoo.o[i] ?? yahoo.c[i],
+                high: yahoo.h[i] ?? yahoo.c[i],
+                low: yahoo.l[i] ?? yahoo.c[i],
+                close: yahoo.c[i],
+                volume: yahoo.v[i] ?? 0,
+                source: "yahoo",
+              },
+            });
+            added++;
+          } catch (e) {
+            // ignore individual insert errors
+          }
         }
+        console.log(`Added/updated ${added} bars for ${ticker}`);
         prices = await prisma.price.findMany({
           where: { companyId: company.id },
           orderBy: { date: "asc" },
-          take: 400,
+          take: 500,
         });
+      } else {
+        console.log(`Yahoo returned no data for ${ticker}`);
       }
     }
 
@@ -65,8 +76,9 @@ export async function GET(
 
     if (!analysis) {
       return NextResponse.json({
-        error: "Not enough valid price history to compute analysis (need ~30+ clean daily bars).",
+        error: `Not enough valid price history (have ${ohlcv.length} bars, need ~20+).`,
         company: { ticker: company.ticker, name: company.name },
+        barCount: ohlcv.length,
       }, { status: 200 });
     }
 
