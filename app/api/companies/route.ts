@@ -1,36 +1,51 @@
 import { NextResponse } from "next/server";
 import { PrismaClient } from "@prisma/client";
 import { generateRecommendation } from "@/lib/recommendations";
+import { fetchYahooDailyCandles } from "@/lib/yahoo";
+import { computeTechnicals } from "@/lib/indicators";
 
 const prisma = new PrismaClient();
 
 /**
  * GET /api/companies
  * Returns screened companies with a live recommendation.
+ * Fetches fresh Yahoo prices on the fly if the database does not have enough history.
  */
 export async function GET() {
   try {
     const companies = await prisma.company.findMany({
       orderBy: { qualityScore: "desc" },
-      include: {
-        prices: {
-          orderBy: { date: "desc" },
-          take: 200,
-        },
-      },
     });
 
-    const results = companies.map((c) => {
-      const closes = c.prices.map((p) => p.close).reverse();
-      const latestPrice = closes.length ? closes[closes.length - 1] : null;
+    const results = [];
 
-      // Simple technicals from stored prices (if any)
+    for (const c of companies) {
+      let closes: number[] = [];
+      let latestPrice: number | null = null;
+
+      // Try stored prices first
+      const stored = await prisma.price.findMany({
+        where: { companyId: c.id },
+        orderBy: { date: "desc" },
+        take: 200,
+      });
+      if (stored.length >= 20) {
+        closes = stored.map((p) => p.close).reverse();
+        latestPrice = closes[closes.length - 1];
+      } else {
+        // Fallback: fetch fresh Yahoo data
+        const yahoo = await fetchYahooDailyCandles(c.ticker, 200);
+        if (yahoo?.c?.length) {
+          closes = yahoo.c.filter((v): v is number => v != null);
+          latestPrice = closes.length ? closes[closes.length - 1] : null;
+        }
+      }
+
       let rsi14: number | null = null;
       let aboveSma50 = false;
       let aboveSma200 = false;
 
       if (closes.length >= 15) {
-        // lightweight RSI
         let gains = 0, losses = 0;
         for (let i = closes.length - 14; i < closes.length; i++) {
           const ch = closes[i] - closes[i - 1];
@@ -59,7 +74,7 @@ export async function GET() {
         aboveSma200,
       });
 
-      return {
+      results.push({
         ticker: c.ticker,
         name: c.name,
         sector: c.sector,
@@ -72,8 +87,9 @@ export async function GET() {
         reasoning: rec.reasoning,
         targetPrice: rec.targetPrice,
         stopLoss: rec.stopLoss,
-      };
-    });
+        hasTechnicals: closes.length >= 20,
+      });
+    }
 
     return NextResponse.json(results);
   } catch (error) {
