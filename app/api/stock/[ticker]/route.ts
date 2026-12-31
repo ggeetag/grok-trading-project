@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { PrismaClient } from "@prisma/client";
-import { analyzeTechnicals } from "@/lib/technicals";
+import { fullAnalysis } from "@/lib/analysis";
 import { fetchYahooDailyCandles } from "@/lib/yahoo";
-import { generateRecommendation } from "@/lib/recommendations";
 
 const prisma = new PrismaClient();
 
@@ -24,7 +23,7 @@ export async function GET(
       take: 400,
     });
 
-    if (prices.length < 30) {
+    if (prices.length < 40) {
       const yahoo = await fetchYahooDailyCandles(ticker, 365);
       if (yahoo?.t) {
         for (let i = 0; i < yahoo.t.length; i++) {
@@ -62,22 +61,7 @@ export async function GET(
       volume: p.volume,
     }));
 
-    const technicals = analyzeTechnicals(ohlcv);
-
-    const rec = generateRecommendation({
-      qualityClass: company.qualityClass,
-      qualityScore: company.qualityScore,
-      price: technicals?.currentPrice ?? null,
-      rsi14: technicals?.rsi14 ?? null,
-      aboveSma50: technicals?.sma50 != null && technicals.currentPrice > technicals.sma50,
-      aboveSma200: technicals?.sma200 != null && technicals.currentPrice > technicals.sma200,
-    });
-
-    const entryLow = technicals?.supportLevels[0] ?? (technicals?.currentPrice ? technicals.currentPrice * 0.97 : null);
-    const entryHigh = technicals?.currentPrice ? technicals.currentPrice * 1.01 : null;
-    const stop = technicals?.supportLevels[1] ?? (technicals?.currentPrice ? technicals.currentPrice * 0.94 : null);
-    const target1 = technicals?.resistanceLevels[0] ?? (technicals?.currentPrice ? technicals.currentPrice * 1.06 : null);
-    const target2 = technicals?.resistanceLevels[1] ?? (technicals?.currentPrice ? technicals.currentPrice * 1.12 : null);
+    const analysis = fullAnalysis(ohlcv);
 
     return NextResponse.json({
       company: {
@@ -86,30 +70,20 @@ export async function GET(
         sector: company.sector,
         qualityScore: company.qualityScore,
         qualityClass: company.qualityClass,
-        marketCap: company.marketCap,
+        qualityNotes: "Score is a transparent rule-based model (revenue growth, margins, cash flow, debt, size). Full component breakdown coming in next update.",
       },
-      technicals,
-      recommendation: {
-        ...rec,
-        entryZoneLow: entryLow,
-        entryZoneHigh: entryHigh,
-        stopLoss: stop,
-        target1,
-        target2,
-        riskReward: stop && target1 && technicals?.currentPrice
-          ? +((target1 - technicals.currentPrice) / (technicals.currentPrice - stop)).toFixed(2)
-          : null,
-      },
-      prices: ohlcv.slice(-120).map(p => ({
+      analysis,
+      recentPrices: ohlcv.slice(-20).map(p => ({
         date: p.date.toISOString().slice(0, 10),
-        open: p.open,
-        high: p.high,
-        low: p.low,
-        close: p.close,
+        open: +p.open.toFixed(2),
+        high: +p.high.toFixed(2),
+        low: +p.low.toFixed(2),
+        close: +p.close.toFixed(2),
         volume: p.volume,
       })),
-      dataSource: "Yahoo Finance (delayed) + SEC EDGAR",
+      dataSource: "Yahoo Finance daily bars (delayed) + SEC EDGAR fundamentals",
       asOf: new Date().toISOString(),
+      candleNote: "All bars are completed daily candles. Intraday data is not used.",
     });
   } catch (error) {
     console.error(error);
