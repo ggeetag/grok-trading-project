@@ -23,7 +23,6 @@ export async function GET(
       take: 500,
     });
 
-    // Always try to ensure we have enough history
     if (prices.length < 60) {
       console.log(`Fetching Yahoo history for ${ticker} (currently ${prices.length} bars)`);
       const yahoo = await fetchYahooDailyCandles(ticker, 400);
@@ -48,9 +47,7 @@ export async function GET(
               },
             });
             added++;
-          } catch (e) {
-            // ignore individual insert errors
-          }
+          } catch (e) {}
         }
         console.log(`Added/updated ${added} bars for ${ticker}`);
         prices = await prisma.price.findMany({
@@ -58,8 +55,6 @@ export async function GET(
           orderBy: { date: "asc" },
           take: 500,
         });
-      } else {
-        console.log(`Yahoo returned no data for ${ticker}`);
       }
     }
 
@@ -75,10 +70,16 @@ export async function GET(
     const analysis = fullAnalysis(ohlcv);
 
     if (!analysis) {
+      const sample = ohlcv.slice(0, 3).map(p => ({
+        date: p.date?.toISOString?.() ?? String(p.date),
+        close: p.close,
+        hasDate: !!p.date,
+      }));
       return NextResponse.json({
-        error: `Not enough valid price history (have ${ohlcv.length} bars, need ~20+).`,
+        error: `Analysis returned null. Bars: ${ohlcv.length}. Sample: ${JSON.stringify(sample)}`,
         company: { ticker: company.ticker, name: company.name },
         barCount: ohlcv.length,
+        sample,
       }, { status: 200 });
     }
 
@@ -89,7 +90,6 @@ export async function GET(
         sector: company.sector,
         qualityScore: company.qualityScore,
         qualityClass: company.qualityClass,
-        qualityNotes: "Score is a transparent rule-based model (revenue growth, margins, cash flow, debt, size). Full component breakdown coming in next update.",
       },
       analysis,
       recentPrices: ohlcv.slice(-20).map(p => ({
